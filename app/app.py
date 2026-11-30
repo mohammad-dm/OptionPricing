@@ -13,6 +13,8 @@ from datetime import date
 from optlib.data import get_expiries, fetch_option_chain
 from optlib.smile import smile
 from optlib.tree import binomial_tree, binomial_greeks
+
+from optlib.mc import mc_european, simulate_paths
 # ── Page config ────────────────────────────────────────────────────────────────
 st.set_page_config(
     page_title="Options Analytics",
@@ -298,9 +300,14 @@ st.markdown("---")
 
 # ── Monte Carlo simulation ─────────────────────────────────────────────────────
 st.subheader("Monte Carlo price paths")
-with st.spinner("Running Monte Carlo simulation…"):
-    df = monte_carlo(stock, sigma=sigma, r=r, delta_t=T / n_steps,
-                 n_steps=n_steps, n_simulations=n_sims)
+
+mode = st.radio("Path drift", ["Risk-neutral (r − q): what prices use",
+                               "Real world (μ̂ from history): a forecast, not a price"],
+                horizontal=True)
+mu = None if mode.startswith("Risk") else mu_hat
+paths = simulate_paths(S, T, r, sigma, n_sims, n_steps, q=q, mu=mu,
+                       rng=np.random.default_rng(42))
+df = pd.DataFrame(paths.T)                 # same layout the chart code below expects
 t_axis = np.linspace(0, T, n_steps + 1)
 
 fig_mc = go.Figure()
@@ -364,13 +371,13 @@ fig_hist.update_layout(
 st.plotly_chart(fig_hist, width="stretch")
 
 # MC-estimated option prices
-mc_call = np.exp(-r * T) * np.mean(np.maximum(final_prices - K, 0))
-mc_put  = np.exp(-r * T) * np.mean(np.maximum(K - final_prices, 0))
+mc_c = mc_european(S, K, T, r, sigma, "call", q, n_paths=200_000, seed=7)
+mc_p = mc_european(S, K, T, r, sigma, "put", q, n_paths=200_000, seed=7)
 m1, m2 = st.columns(2)
-m1.metric("MC European Call (estimate)", f"${mc_call:.4f}",
-          delta=f"vs BS: ${mc_call - eu_call:+.4f}")
-m2.metric("MC European Put (estimate)",  f"${mc_put:.4f}",
-          delta=f"vs BS: ${mc_put - eu_put:+.4f}")
+m1.metric("MC European Call", f"${mc_c.price:.4f} ± {2 * mc_c.std_error:.4f}",
+          delta=f"vs BS: {mc_c.price - eu_call:+.4f}")
+m2.metric("MC European Put", f"${mc_p.price:.4f} ± {2 * mc_p.std_error:.4f}",
+          delta=f"vs BS: {mc_p.price - eu_put:+.4f}")
 
 st.markdown("---")
 
